@@ -27,6 +27,8 @@ export interface Diagnostic {
 export interface DiagnosticContext {
   reason?: 'no-content' | 'same-target-language' | 'unsupported-page' | 'local-file-access-required' | 'source-closed' | 'configuration' | 'configuration-save' | 'cancelled' | 'anonymous-access';
   online?: boolean;
+  /** 失败请求实际使用的服务，用于区分匿名访问和密钥鉴权。 */
+  service?: string;
 }
 
 const actions: Record<DiagnosticCode, DiagnosticAction[]> = {
@@ -106,7 +108,10 @@ export function diagnoseFailure(error: unknown, context: DiagnosticContext = {})
     : typeof status === 'number' && status >= 500 && status <= 599 ? 'provider'
     : typeof status === 'number' && status >= 400 && status <= 499 ? 'bad-request'
     : undefined;
-  if (kind === 'authentication') return makeDiagnostic('authentication');
+  if (kind === 'authentication') {
+    return makeDiagnostic(context.service === 'hyTranslation' && (status === 401 || status === 403)
+      ? 'anonymous-access' : 'authentication');
+  }
   if (kind === 'rate-limit') return makeDiagnostic('rate-limit', duration(candidate.retryAfterMs));
   if (kind === 'timeout') return makeDiagnostic('timeout');
   if (kind === 'network') return makeDiagnostic(context.online === false ? 'offline' : 'network');

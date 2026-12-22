@@ -52,6 +52,7 @@ const runtime = vi.hoisted(() => ({
     parsedSlots: null as string[] | null,
     nativeBatchEnabled: false,
     cancelQueue: vi.fn(),
+    failureMessage: vi.fn(),
     retryCallbacks: [] as Array<() => void>,
     showTranslationRetryWait: vi.fn(),
     config: {
@@ -167,7 +168,8 @@ vi.mock('@/src/features/full-page-translation/ui/translationIndicators', () => (
         node.appendChild(spinner);
         return spinner;
     },
-    insertFailedTip: (node: HTMLElement, _message: string, onRetry: () => void) => {
+    insertFailedTip: (node: HTMLElement, message: string, onRetry: () => void) => {
+        runtime.failureMessage(message);
         runtime.retryCallbacks.push(onRetry);
         return node.ownerDocument.createElement("span");
     },
@@ -588,6 +590,7 @@ describe("全文翻译可见性锚点", () => {
         runtime.parsedSlots = null;
         runtime.nativeBatchEnabled = false;
         runtime.cancelQueue.mockReset();
+        runtime.failureMessage.mockClear();
         runtime.retryCallbacks = [];
         runtime.showTranslationRetryWait.mockClear();
         runtime.config.on = true;
@@ -10548,6 +10551,20 @@ describe("全文翻译可见性锚点", () => {
         await finishScheduledWork();
         expect(lyrics.textContent).toContain('译:Third lyric must stay queued while offscreen.');
     });
+    it.each([401, 403])('腾讯 Hy 全文翻译收到 %i 时，段落及页面共用匿名访问诊断', async statusCode => {
+        runtime.config.service = 'hyTranslation';
+        runtime.config.fullPageTranslationMode = 'all';
+        document.body.innerHTML = '<p>Translation error example.</p>';
+        const element = document.querySelector<HTMLElement>('p')!;
+        runtime.candidates = [{element, kind: 'content', reason: 'diagnostic-fixture'}];
+        runtime.requests.mockRejectedValue(Object.assign(new Error('private response'), {kind: 'authentication', statusCode}));
+        autoTranslateEnglishPage(); await finishScheduledWork();
+        expect(getFullPageTranslationDiagnostic()?.code).toBe('anonymous-access');
+        expect(runtime.failureMessage).toHaveBeenCalledWith(expect.stringContaining('不需要 API Key'));
+        expect(runtime.failureMessage.mock.calls[0]![0]).not.toContain('private');
+        expect(runtime.retryCallbacks).toHaveLength(1);
+    });
+
     it.each(['authentication', 'rate-limit', 'timeout', 'network'] as const)('实际全文 %s 失败可查询脱敏分类，手动重试成功清除', async (kind) => {
         runtime.config.fullPageTranslationMode = 'all'; runtime.config.display = 1;
         document.body.innerHTML = '<p>Controlled diagnostic fixture source.</p>';

@@ -121,17 +121,36 @@ describe('腾讯Hy翻译匿名会话', () => {
         expect(corrupted.state.saves[0]).toMatch(UUID_PATTERN);
     });
 
-    it('存储读写失败时退化为临时身份并告警，不阻断登录', async () => {
+    it('读取异常时只在当前会话使用临时标识，不覆盖已有值', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const {state, store} = fakeStore(DEVICE_ID);
+        state.failLoad = true;
+        const {fetch} = routeFetch();
+        const session = createHyTranslationSession({store});
+        const first = await session.authorize();
+        await session.reauthorize(first);
+        const ids = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).deviceId);
+        expect(ids[0]).toMatch(UUID_PATTERN);
+        expect(ids[0]).not.toBe(DEVICE_ID);
+        expect(ids[1]).toBe(ids[0]);
+        expect(state.saves).toEqual([]);
+        expect(state.value).toBe(DEVICE_ID);
+        state.failLoad = false;
+        await createHyTranslationSession({store}).authorize();
+        expect(JSON.parse(String(fetch.mock.calls[2]![1]?.body)).deviceId).toBe(DEVICE_ID);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]![0])).toContain('设备标识读取失败');
+    });
+
+    it('读取确认缺失但保存失败时仍能登录并告警', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const {state, store} = fakeStore();
-        state.failLoad = true;
         state.failSave = true;
         routeFetch();
-
         await expect(createHyTranslationSession({store}).authorize()).resolves.toMatchObject({token: 'token-1'});
-        expect(warn).toHaveBeenCalledTimes(2);
-        expect(String(warn.mock.calls[0]![0])).toContain('设备标识读取失败');
-        expect(String(warn.mock.calls[1]![0])).toContain('设备标识保存失败');
+        expect(state.saves).toHaveLength(1);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]![0])).toContain('设备标识保存失败');
     });
 
     it('服务端给出有效期时到期前主动重新登录', async () => {
@@ -570,6 +589,19 @@ describe('腾讯Hy翻译批量请求', () => {
         const {fetch} = routeFetch();
         await expect(hyTranslation(frozen(request('😀'.repeat(5_001))))).rejects.toMatchObject({statusCode: 413});
         expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('完整索引中混入冲突译文时拒绝整批，不覆盖也不逐条补发', async () => {
+        const {translateCalls} = routeFetch({translate: () => batchReply([[0, '甲'], [1, '乙'], [0, '冲突']])});
+        await expect(hyTranslation(frozen(request(['Hello', 'World'])))).rejects.toMatchObject({
+            kind: 'response', statusCode: 502, retryable: false, message: '腾讯Hy翻译批量响应编号冲突',
+        });
+        expect(translateCalls()).toBe(1);
+    });
+
+    it('允许乱序和内容相同的重复结果，按原文顺序回填', async () => {
+        routeFetch({translate: () => batchReply([[1, '乙'], [0, '甲'], [1, '乙']])});
+        await expect(hyTranslation(frozen(request(['Hello', 'World'])))).resolves.toEqual(['甲', '乙']);
     });
 
     it('批量响应有缺条目或无效行时明确失败且不逐条放大请求', async () => {

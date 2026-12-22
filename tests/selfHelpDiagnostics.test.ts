@@ -22,6 +22,15 @@ describe('self help diagnosis', () => {
     expect(JSON.stringify(diagnostic)).not.toMatch(/private|secret|https:|timeout/);
   });
 
+  it('匿名访问提示只处理腾讯 Hy 的明确鉴权拒绝，保留其他错误分类', () => {
+    const context = {service: 'hyTranslation'};
+    expect(diagnoseFailure({status: 401}, {service: 'openai'}).code).toBe('authentication');
+    expect(diagnoseFailure({kind: 'authentication'}, context).code).toBe('authentication');
+    expect(diagnoseFailure({kind: 'timeout', statusCode: 401}, context).code).toBe('timeout');
+    expect(diagnoseFailure({statusCode: 429}, context).code).toBe('rate-limit');
+    expect(diagnoseFailure({statusCode: 403}, context).code).toBe('anonymous-access');
+  });
+
   it.each([
     [{kind: 'rate-limit', message: 'invalid model', retryAfterMs: 10_500}, 'rate-limit'],
     [{kind: 'timeout', statusCode: 401}, 'timeout'],

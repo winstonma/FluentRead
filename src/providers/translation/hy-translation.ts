@@ -264,6 +264,12 @@ async function translateBatchTexts(
             const {index, translated_text: translated} = row as {index?: unknown; translated_text?: unknown};
             if (typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < batch.length
                 && typeof translated === 'string' && translated.trim()) {
+                const previous = translatedByPosition.get(index);
+                if (previous !== undefined && previous !== translated) {
+                    throw Object.assign(new Error('腾讯Hy翻译批量响应编号冲突'), {
+                        kind: 'response', statusCode: 502, retryable: false,
+                    });
+                }
                 translatedByPosition.set(index, translated);
             }
         }

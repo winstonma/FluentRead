@@ -84,14 +84,7 @@ export function createConnectionTestHandler(
                 return {success: true, ...result};
             } catch (error) {
                 let diagnostic = diagnoseFailure(error, stage === 'input' ? {reason: 'configuration'}
-                    : stage === 'configuration' ? {reason: 'configuration-save'} : {});
-                const status = error && typeof error === 'object'
-                    ? (error as {statusCode?: unknown; status?: unknown}).statusCode
-                        ?? (error as {status?: unknown}).status
-                    : undefined;
-                if (stage === 'provider' && service === 'hyTranslation' && (status === 401 || status === 403)) {
-                    diagnostic = diagnoseFailure(null, {reason: 'anonymous-access'});
-                }
+                    : stage === 'configuration' ? {reason: 'configuration-save'} : {service});
                 // 旧 provider 可由格式化器补充归因线索；任何原始详情都不通过消息返回。
                 if (stage === 'provider' && diagnostic.code === 'unknown') {
                     try { diagnostic = diagnoseFailure(dependencies.formatError(service, error)); } catch { /* 分类失败仍返回固定的 unknown 文案。 */ }

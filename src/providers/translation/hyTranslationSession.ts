@@ -76,7 +76,9 @@ export function createHyTranslationSession(
         try {
             stored = await store.load();
         } catch (error) {
+            // 读取异常不能证明旧值不存在。只在当前会话复用临时标识。
             console.warn('[FluentRead] Hy 翻译设备标识读取失败，将生成临时身份', error);
+            return crypto.randomUUID();
         }
         if (typeof stored === 'string' && isUuid(stored)) return stored;
         const deviceId = crypto.randomUUID();

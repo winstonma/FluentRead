@@ -12,7 +12,7 @@ import {resetPageDiscourseContext} from '@/src/services/translation/context/page
 import {prepareManpageContent, restoreManpageContent} from './manpagePreparation';
 import {hasDistinctTargetTranslation as hasDistinctTranslation} from '@/src/core/translation/targetResult';
 import {getFullPageTranslationStateRevision, getFullPageTranslationDiagnostic, notifyFullPageTranslationDiagnostic, notifyFullPageTranslationState} from './stateNotification';
-import {diagnoseFailure} from '@/src/services/diagnostics';
+import {diagnoseFailure, getDiagnosticText} from '@/src/services/diagnostics';
 import type {FrameTranslationState} from './frameSession';
 import { checkConfig } from "@/src/features/full-page-translation/content/configCheck";
 import {insertFailedTip, showTranslationRetryWait} from '@/src/features/full-page-translation/ui/translationIndicators';
@@ -261,7 +261,7 @@ function markFailedTranslation(
     attempt: NonNullable<ReturnType<typeof beginTranslation>>,
     spinner: HTMLElement | undefined,
     error: unknown,
-    owner?: FullPageSession, snapshot?: FullPageTranslationConfigSnapshot,
+    owner: FullPageSession | undefined, snapshot: FullPageTranslationConfigSnapshot,
 ): TranslationTargetOutcome {
     if (!node.isConnected ||
         !attemptSourceIsCurrent(node, attempt.state) ||
@@ -274,13 +274,15 @@ function markFailedTranslation(
     }
     const retryIsCurrent = () => node.isConnected && getTranslationState(node) === attempt.state && attempt.state.phase === 'error'
         && (!owner || owner.active && fullPageSession === owner);
-    const diagnostic = diagnoseFailure(error, {online: typeof navigator === 'undefined' ? undefined : navigator.onLine});
+    const diagnostic = diagnoseFailure(error, {
+        service: snapshot.service, online: typeof navigator === 'undefined' ? undefined : navigator.onLine,
+    });
     const retryAt = diagnostic.retryAfterMs ? Date.now() + diagnostic.retryAfterMs : undefined;
     const remainingWait = () => retryAt === undefined || (!retryIsCurrent())
-        || (!owner && !snapshot?.requestOverridesApplied && snapshot?.service !== config.service)
+        || (!owner && !snapshot.requestOverridesApplied && snapshot.service !== config.service)
         ? 0 : Math.max(0, retryAt - Date.now());
     if (owner?.active && fullPageSession === owner && diagnostic.code !== 'cancelled') {
-        owner.failedServices.add(snapshot?.service ?? owner.translationConfig.service);
+        owner.failedServices.add(snapshot.service);
         diagnosticTracker.recordFailure(owner, node, {diagnostic, state: attempt.state, retryAt});
     }
     const retry = (): boolean => {
@@ -288,7 +290,7 @@ function markFailedTranslation(
         if (!retryIsCurrent() || (!fallbackConfig && remainingWait() > 0)) return false;
         if (owner) return queueFullPageFailedCandidate(owner, candidate, attempt.state.sourceText,
             () => { scheduleFullPageProgressPublish(owner); scheduleFullPageDrain(owner); }, retryIsCurrent, fallbackConfig);
-        const retrySnapshot = snapshot?.requestOverridesApplied ? snapshot : undefined;
+        const retrySnapshot = snapshot.requestOverridesApplied ? snapshot : undefined;
         void translateTarget(candidate,
             retrySnapshot?.displayMode ?? (resolveCurrentSiteTranslationDisplay(config) === styles.bilingualTranslation ? "bilingual" : "single"),
             false, undefined, retrySnapshot, true);
@@ -296,7 +298,9 @@ function markFailedTranslation(
     };
     const retryWrapper = withFullPageViewportAnchor(() => {
         spinner?.remove();
-        const message = error instanceof Error ? error.message : String(error || "翻译失败");
+        const message = diagnostic.code === 'anonymous-access'
+            ? getDiagnosticText(diagnostic, config.uiLanguage).detail
+            : error instanceof Error ? error.message : String(error || "翻译失败");
         return retryAt === undefined ? insertFailedTip(node, message, retry) : insertFailedTip(node, message, retry, {
             remainingMs: remainingWait, code: diagnostic.code === 'provider' ? 'provider' : 'rate-limit',
         });
